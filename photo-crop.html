@@ -18,14 +18,17 @@
     --text-muted: #94a3b8;
     --border-color: #334155;
 }
+* { box-sizing: border-box; }
+html, body { width: 100%; }
 body {
     font-family: 'Poppins', 'Mukta Malar', sans-serif;
     background-color: var(--bg-color);
     color: var(--text-color);
-    margin: 0; padding: 20px;
-    display: flex; justify-content: center;
+    margin: 0; padding: 0;
+    display: block;               /* FIX: was flex+center, which made page width depend on content */
+    overflow-x: hidden;
 }
-.container { max-width: 1200px; width: 100%; position: relative; }
+.container { max-width: 1200px; width: 100%; margin: 0 auto; position: relative; }
 .logo-container { text-align: center; margin-bottom: 10px; }
 .main-logo { max-width: 60px; height: auto; filter: drop-shadow(0 0 10px rgba(59,130,246,0.5)); }
 .header { text-align: center; margin-bottom: 30px; }
@@ -144,7 +147,8 @@ body {
 .crop-act-btn.reset { background: #6366f1; }
 
 /* ── Sidebar Layout ── */
-.app-shell { display: flex; min-height: 100vh; }
+/* FIX: app-shell is now always full width, so the sidebar + content area are the same size on every page */
+.app-shell { display: flex; width: 100%; min-height: 100vh; }
 .sidebar {
     width: 220px; min-width: 220px;
     background: #111827;
@@ -184,15 +188,15 @@ body {
     cursor: pointer; align-items: center; justify-content: center; font-size: 16px;
 }
 .sidebar-overlay { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.6); z-index: 999; }
-.main-content { margin-left: 220px; flex: 1; min-width: 0; padding: 20px; box-sizing: border-box; }
+/* FIX: fixed width calc so the content area is identical on every page */
+.main-content { margin-left: 220px; width: calc(100% - 220px); flex: none; min-width: 0; padding: 20px; box-sizing: border-box; }
 @media (max-width: 768px) {
     .sidebar { transform: translateX(-100%); }
     .sidebar.open { transform: translateX(0); }
     .sidebar-toggle { display: flex; }
     .sidebar-overlay.open { display: block; }
-    .main-content { margin-left: 0; padding: 20px 15px; padding-top: 65px; }
+    .main-content { margin-left: 0; width: 100%; padding: 20px 15px; padding-top: 65px; }
 }
-body { margin: 0; }
 .back-btn { display: none !important; }
 </style>
 </head>
@@ -319,13 +323,13 @@ body { margin: 0; }
     </div>
 </div>
 <script>
-// --- API Keys with automatic fallback ---
+// --- Poof (poof.bg) background remover API ---
+// Warning: a key placed in browser HTML can be seen by anyone using the page.
+// You can add more keys to this list: if one fails (limit / auth error) the next one is tried.
+const API_URL = 'https://api.poof.bg/v1/remove';
 const API_KEYS = [
-    'XdB7u1sGb9XGEmRfxfpwErsH',
-    'GPp5FSkU3gBmGeQEqRmnKrXm',
-	'L2xu4AAH8TdMtRWJAEGQRWHP',
-	'3nT6EtiZY1d64GymCfhrxNY8',
-    'nAboLB176zWT7KenDcmd8Yne'
+    'pk_690db124d39be57f952e3542bec7423a',
+    'pk_0d5f369cdfd52bcbee716611b6065b29'
 ];
 
 const cropCanvas = new fabric.Canvas('cropCanvas', { preserveObjectStacking: true });
@@ -588,18 +592,17 @@ function handleOriginal() {
     cropCanvas.setBackgroundColor(null, cropCanvas.renderAll.bind(cropCanvas));
 }
 
-// Tries each API key in order until one succeeds
+// Tries each API key in order until one succeeds (Poof API)
 async function tryRemoveBG(file, keyIndex) {
     if (keyIndex >= API_KEYS.length) {
         throw new Error('All API keys exhausted. Please try again later.');
     }
     const formData = new FormData();
-    formData.append('image_file', file);
-    formData.append('size', 'auto');
+    formData.append('file', file);
 
-    const response = await fetch('https://api.remove.bg/v1.0/removebg', {
+    const response = await fetch(API_URL, {
         method: 'POST',
-        headers: { 'X-Api-Key': API_KEYS[keyIndex] },
+        headers: { 'x-api-key': API_KEYS[keyIndex] },
         body: formData
     });
 
@@ -607,11 +610,15 @@ async function tryRemoveBG(file, keyIndex) {
         return await response.blob();
     }
 
-    const errData = await response.json().catch(() => ({}));
-    const errMsg = (errData.errors && errData.errors[0] && errData.errors[0].title) || response.statusText;
+    const errText = await response.text().catch(() => '');
+    let errMsg = errText || response.statusText || ('API request failed (' + response.status + ')');
+    try {
+        const j = JSON.parse(errText);
+        errMsg = j.message || j.error || (j.errors && j.errors[0] && (j.errors[0].title || j.errors[0].message)) || errMsg;
+    } catch (e) { /* not JSON, keep plain text */ }
 
     // If this key hit a limit or auth error, try the next key
-    if (response.status === 402 || response.status === 403 || response.status === 429) {
+    if (response.status === 401 || response.status === 402 || response.status === 403 || response.status === 429) {
         console.warn(`API key ${keyIndex + 1} failed (${errMsg}), trying next key...`);
         return await tryRemoveBG(file, keyIndex + 1);
     }
